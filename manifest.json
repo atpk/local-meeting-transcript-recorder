@@ -1,0 +1,64 @@
+{
+  "manifest_version": 3,
+  "name": "Local Meeting Transcript Recorder",
+  "version": "1.0.0",
+  "description": "Captures live captions from Google Meet, Teams, Zoom and Webex and saves a timestamped transcript locally. No audio recording, no servers, no telemetry.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "permissions": ["storage", "downloads", "scripting", "activeTab"],
+  "host_permissions": [
+    "https://meet.google.com/*",
+    "https://teams.microsoft.com/*",
+    "https://teams.live.com/*",
+    "https://*.zoom.us/*",
+    "https://*.webex.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://meet.google.com/*",
+        "https://teams.microsoft.com/*",
+        "https://teams.live.com/*",
+        "https://*.zoom.us/*",
+        "https://*.webex.com/*"
+      ],
+      "js": [
+        "utils/logger.js",
+        "utils/platform-detector.js",
+        "content/core/timestamp-manager.js",
+        "content/core/deduplication.js",
+        "content/caption-parser.js",
+        "content/adapters/base-adapter.js",
+        "content/adapters/google-meet.js",
+        "content/adapters/microsoft-teams.js",
+        "content/adapters/zoom.js",
+        "content/adapters/webex.js",
+        "content/adapters/generic-adapter.js",
+        "content/caption-observer.js",
+        "content/core/transcript-engine.js",
+        "content/content-script.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [],
+  "minimum_chrome_version": "110"
+}

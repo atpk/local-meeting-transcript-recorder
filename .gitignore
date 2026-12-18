@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# OS cruft
+.DS_Store
+Thumbs.db
+
+# Editor/IDE
+.vscode/
+.idea/
+*.swp
+
+# Logs
+npm-debug.log*
+*.log
+
+# Test/coverage output
+coverage/
+
+# Local env/secrets
+.env
+.env.local
+
+# Packaged extension artifacts
+*.zip
+*.crx
+*.pem

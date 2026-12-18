@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Meeting History — Transcript Recorder</title>
+<link rel="stylesheet" href="history.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <div class="brand"><span class="brand-dot"></span>Transcript Recorder</div>
+        <input id="searchInput" type="search" placeholder="Search meetings and transcripts…" />
+      </div>
+
+      <div class="sidebar-actions">
+        <button id="exportSelectedBtn" class="btn btn-ghost" disabled>Export selected ▾</button>
+        <button id="deleteSelectedBtn" class="btn btn-ghost danger" disabled>Delete selected</button>
+      </div>
+
+      <div id="meetingList" class="meeting-list">
+        <div class="empty-state">No meetings recorded yet.</div>
+      </div>
+
+      <div class="sidebar-foot">
+        <button id="deleteAllBtn" class="btn btn-danger-outline">Delete all history</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div id="emptyDetail" class="empty-detail">
+        <h2>Select a meeting</h2>
+        <p>Choose a meeting from the list to view its full transcript.</p>
+      </div>
+
+      <div id="detail" class="detail hidden">
+        <header class="detail-head">
+          <div>
+            <h1 id="detailTitle">Meeting</h1>
+            <div id="detailMeta" class="detail-meta"></div>
+          </div>
+          <div class="detail-actions">
+            <input id="transcriptSearch" type="search" placeholder="Search in this transcript…" />
+            <div class="export-menu">
+              <button id="exportBtn" class="btn btn-secondary">Export ▾</button>
+              <div id="exportOptions" class="export-options hidden">
+                <button data-format="txt">as TXT</button>
+                <button data-format="json">as JSON</button>
+                <button data-format="srt">as SRT</button>
+              </div>
+            </div>
+            <button id="copyBtn" class="btn btn-secondary">Copy</button>
+            <button id="deleteBtn" class="btn btn-danger-outline">Delete</button>
+          </div>
+        </header>
+        <div id="transcriptBody" class="transcript-body"></div>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="history.js"></script>
+</body>
+</html>

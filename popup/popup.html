@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Transcript Recorder</title>
+<link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">Transcript Recorder</span>
+      </div>
+      <button id="historyBtn" class="icon-btn" title="View all meetings">History</button>
+    </header>
+
+    <section id="platformBanner" class="banner hidden"></section>
+
+    <section class="meeting-card">
+      <div class="meeting-card-row">
+        <span id="platformBadge" class="badge">—</span>
+        <span id="statusPill" class="pill idle">Not capturing</span>
+      </div>
+      <div id="meetingTitle" class="meeting-title">No meeting detected</div>
+      <div class="meeting-stats">
+        <div class="stat"><span id="statDuration">00:00:00</span><label>Duration</label></div>
+        <div class="stat"><span id="statEntries">0</span><label>Entries</label></div>
+        <div class="stat"><span id="statSpeakers">0</span><label>Speakers</label></div>
+      </div>
+    </section>
+
+    <section id="genericCard" class="generic-card hidden">
+      <p>No captions were detected automatically on this page.</p>
+      <button id="genericPickBtn" class="btn btn-secondary">Select caption area manually</button>
+    </section>
+
+    <section class="controls">
+      <button id="startBtn" class="btn btn-primary">Start Capture</button>
+      <button id="pauseBtn" class="btn btn-secondary hidden">Pause</button>
+      <button id="resumeBtn" class="btn btn-secondary hidden">Resume</button>
+      <button id="stopBtn" class="btn btn-danger hidden">Stop &amp; Save</button>
+      <div class="export-menu">
+        <button id="exportBtn" class="btn btn-ghost" disabled>Export ▾</button>
+        <div id="exportOptions" class="export-options hidden">
+          <button data-format="txt">as TXT</button>
+          <button data-format="json">as JSON</button>
+          <button data-format="srt">as SRT</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="transcript-toolbar">
+      <input id="searchInput" type="search" placeholder="Search transcript…" />
+      <button id="copyBtn" class="icon-btn" title="Copy transcript">Copy</button>
+    </section>
+
+    <section id="transcriptList" class="transcript-list">
+      <div class="empty-state">Captions will appear here once capture starts.</div>
+    </section>
+
+    <footer class="footer-note">
+      Stored only on this device. No audio, no servers, no telemetry.
+    </footer>
+  </div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
