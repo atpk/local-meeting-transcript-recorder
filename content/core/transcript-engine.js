@@ -94,7 +94,8 @@
       this.observer = new CaptionObserver();
       this.observer.start(this.adapter, {
         onUpsert: (entry) => this._emitEntry(entry, false),
-        onFinalized: (entry) => this._emitEntry(entry, true)
+        onFinalized: (entry) => this._emitEntry(entry, true),
+        onRawEvent: (evt) => this._sendRawEvent(evt)
       });
 
       this._armNoCaptionsWarning();
@@ -111,6 +112,29 @@
           this._send({ type: 'CAPTIONS_NOT_AVAILABLE' });
         }
       }, NO_CAPTIONS_GRACE_MS);
+    }
+
+    /**
+     * Logs the original, pre-merge adapter event as captured, independent of
+     * whatever the merging algorithm decides to do with it — see README
+     * "Raw caption events" for why this is kept alongside the consolidated
+     * entries rather than instead of them.
+     */
+    _sendRawEvent(evt) {
+      if (this.status === 'stopped') return;
+      this._send({
+        type: 'RAW_CAPTION_EVENT',
+        event: {
+          streamId: evt.streamId,
+          speaker: evt.speaker || null,
+          text: evt.text || null,
+          isFinalHint: !!evt.isFinalHint,
+          ended: !!evt.ended,
+          discard: !!evt.discard,
+          platform: this.platform.id,
+          timestamp: Date.now()
+        }
+      });
     }
 
     _emitEntry(entry, isFinal) {
@@ -154,7 +178,8 @@
       this.observer = new CaptionObserver();
       this.observer.start(this.adapter, {
         onUpsert: (entry) => this._emitEntry(entry, false),
-        onFinalized: (entry) => this._emitEntry(entry, true)
+        onFinalized: (entry) => this._emitEntry(entry, true),
+        onRawEvent: (evt) => this._sendRawEvent(evt)
       });
       this._armNoCaptionsWarning();
       this._send({ type: 'CAPTURE_RESUMED' });

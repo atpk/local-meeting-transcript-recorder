@@ -32,7 +32,7 @@ content/
     webex.js                 ⚠️ experimental
     generic-adapter.js       manual click-to-select fallback for any other site
 storage/
-  indexeddb.js              raw IndexedDB wrapper (sessions + entries object stores)
+  indexeddb.js              raw IndexedDB wrapper (sessions + entries + rawEvents stores)
   transcript-repository.js  the only module the rest of the app talks to for data
   settings.js               chrome.storage.local wrapper for small preferences
 popup/                      the toolbar popup (current meeting + live transcript)
@@ -40,6 +40,9 @@ dashboard/                  full-page "View All Meetings" history dashboard
 utils/
   logger.js, platform-detector.js, export-manager.js (TXT/JSON/SRT builders)
 tests/                      node:test unit tests for the caption-processing core
+  mocks/fake-indexeddb.js    minimal in-memory IndexedDB used to test storage/* in Node
+  fixtures/demo-scenarios.js  representative raw-event sequences (see below)
+  merge-preview.js           CLI: run any event sequence through the merger, see before/after
 icons/                      placeholder PNG icons (swap with your own artwork)
 ```
 
@@ -49,14 +52,45 @@ No build step, no bundler, no TypeScript compile — content-script files are cl
 
 **Dependency-free, incremental persistence.** Every caption update — even partial, still-growing ones — is sent from the content script to the background worker and written straight into IndexedDB. The service worker never relies on in-memory state surviving a suspend; if Chrome kills it, the next message wakes it up and it writes to IndexedDB again. Capture itself lives in the content script, so closing the popup does nothing to it.
 
-**The deduplication engine (`content/core/deduplication.js`)** is the piece most caption extensions get wrong, so it's unit-tested (`tests/deduplication.test.js`). Each caption-rendering DOM element is treated as a "stream." For each stream:
-- Growing text (`"We should"` → `"We should complete the deployment"`) updates the *same* transcript entry — no duplicate rows for interim updates.
-- A genuinely new sentence appearing in the same DOM slot (common once a platform recycles a caption line for the next utterance) **finalizes the old entry and starts a new one**, so words are never overwritten/lost.
-- A speaker change on the same DOM slot does the same.
-- A short exact-duplicate window (800ms) absorbs double-fired mutation events without touching legitimate repeated speech seconds/minutes later.
-- A stream that goes quiet for 2.5s with no explicit "ended" signal is finalized automatically (handles elements that just disappear).
+**The merging engine (`content/core/deduplication.js`)** is the piece most caption extensions get wrong, so it's unit-tested (29 cases in `tests/deduplication.test.js`) and has a CLI tool for inspecting its behavior (see "Intelligent caption merging" below). It's also generic across platforms now — Google Meet's rolling-buffer handling used to be special-cased in that one adapter; it's implemented once in the engine instead, so Teams/Zoom/Webex/generic get the same sophistication automatically.
 
 **Platform adapters are isolated** (`content/adapters/*.js`) so a selector change on one platform never touches another, and each adapter implements the same small interface (`isInMeeting`, `findCaptionContainer`, `observeContainer`, `getMeetingTitle`). A `BaseAdapter` watchdog re-finds the caption container every 2s if it's been removed/replaced, which is normal behavior for all of these single-page apps.
+
+## Intelligent caption merging
+
+Meeting platforms update captions progressively, so the same sentence often arrives as several fragments (`"We need to"` → `"We need to complete"` → `"...the deployment by Friday."`). The merging engine in `content/core/deduplication.js` consolidates these deterministically — no fuzzy-only matching, no LLM, no network call — using, per incoming raw caption event, this priority order:
+
+1. **Identical re-fire** — the exact same text arriving again (a duplicate mutation) is a no-op.
+2. **Prefix growth** — new text starts with the old text: the platform resent the whole growing line; just take the added suffix.
+3. **Sliding-window overlap** — the platform's caption buffer dropped old content from the front while appending new content at the end (confirmed live on Google Meet, which keeps a rolling multi-sentence buffer in one DOM element). Detected by finding the longest word-sequence overlap (≥2 words, to rule out a coincidental shared word) between the end of the old text and the start of the new text; only the genuinely new tail words are appended, so content already committed is never re-emitted and content still pending is never lost.
+4. **Correction** — the new text is close in length and shares most of its leading words with the old text, but isn't a prefix/suffix of it (`"...on Thursday."` → `"...on Friday."`). Detected with a token-prefix-overlap ratio plus a Jaccard-similarity confirmation — structural agreement is the decider, similarity is only a secondary signal, per the "don't rely on fuzzy similarity alone" requirement. This replaces the earlier entry **in place** (reusing its id) rather than appending a duplicate, and works even if the original had already been finalized (e.g. it looked like a complete sentence before being revised).
+5. **Incremental addition** — same speaker (or both unknown), arriving within a short gap (4s; halved to 1.5s when speaker identity is unavailable on either side, per the "be conservative without a speaker" rule), and the pending text doesn't already end in sentence-ending punctuation: concatenate with a space. This is what turns `"The deployment is"` + `"scheduled for"` + `"next Monday."` into one sentence even though none of them is a prefix of the next.
+6. **Otherwise** — treated as a new, unrelated utterance. The old pending fragment is preserved as its own finalized entry (never discarded), and a new one starts. This is the fallback for "if uncertain, keep separate."
+
+Independently of all of the above, **every event is re-scanned for English sentence terminators (`.`/`!`/`?`)** the instant it's seen, and each complete sentence is split off and finalized as its own entry right away — only the trailing, not-yet-terminated remainder stays "live." This is what makes two complete sentences never merge (rule 4 from the spec) and what makes a comma-joined clause (`"The project is ready,"` + `"but we still need approval."`) correctly become one entry while the next, separate sentence does not. A speaker change always finalizes whatever was pending under the old speaker first — entries never mix speakers. Timestamps are preserved, not fabricated: a consolidated entry's timestamp is when its first fragment appeared, not when it was finalized.
+
+### Scenario-by-scenario results
+
+Run `node tests/merge-preview.js` to see all of these (and the real Google Meet rolling-buffer case) executed live, before/after:
+
+| # | Input fragments | Output |
+|---|---|---|
+| A | `"We should discuss"` → `"...the new architecture"` → `"...tomorrow."` | one entry: `"We should discuss the new architecture tomorrow."` |
+| B | `"The deployment is"` / `"scheduled for"` / `"next Monday."` (disjoint) | one entry: `"The deployment is scheduled for next Monday."` |
+| C | 3 independent complete sentences | 3 separate entries |
+| D | John's sentence, then Sarah's | 2 entries, correctly attributed, never mixed |
+| E | `"...on Thursday."` then `"...on Friday."` | 1 entry, replaced in place: `"...on Friday."` |
+| F | `"I think, I think we should reconsider."` | preserved verbatim — repetition is part of the text, not a merge artifact |
+| G | `"The project is ready,"` / `"but we still need approval."` / `"Once approval arrives, we can proceed."` | 2 entries: the comma-joined clause merges, the next sentence doesn't |
+| Real Meet sample | 1 DOM update revealing 6 complete sentences, then the buffer slides (drops the earliest ones, adds a new clause) | 7 correctly separated entries, nothing dropped by the slide |
+
+### Raw caption events (section 8 design trade-off)
+
+Every raw, pre-merge adapter event is also appended to a new `rawEvents` IndexedDB store (`storage/transcript-repository.js`: `addRawEvent`/`getRawEvents`), independent of what the merging algorithm decides to do with it. This means the original captured fragments are never thrown away, so the merge logic can be improved later and historical sessions could in principle be reprocessed from their raw events instead of being stuck with whatever the algorithm produced at capture time.
+
+**Trade-off, stated plainly:** this adds one `chrome.runtime.sendMessage` + one IndexedDB write per raw adapter event (i.e., per debounced DOM mutation during active speech — not per keystroke), which is more write volume than the consolidated-entries-only approach. That's the simplest version that satisfies "retained wherever practical" without restructuring the whole pipeline (e.g. without batching, compressing, or capping retention) — a reasonable next step if this ever shows up as a real bottleneck, but not implemented here since it hasn't been needed. The schema change itself is purely additive: `DB_VERSION` went from 1 to 2, the upgrade only ever adds the new store, and `tests/indexeddb-persistence.test.js` verifies a database seeded at v1 keeps its existing sessions and entries completely untouched after the v2 upgrade runs.
+
+**No automatic reprocessing of historical transcripts is implemented.** Existing saved sessions keep whatever entries they already have; nothing in this change touches them. Raw events only start accumulating for sessions recorded after this update. Building a "re-run the merger over an old session's raw events and preview the result before applying it" tool would be a reasonable follow-up — `tests/merge-preview.js` already contains the exact logic such a tool would reuse (`runPreview`, exported) — but it doesn't exist yet, so no historical data has been or will be silently rewritten.
 
 ## What's actually verified vs. experimental
 
@@ -108,6 +142,8 @@ For a site not in the supported list, open the popup on that page and click **Se
 
 `speaker` is `null` — never a guessed name — when the platform doesn't expose one. `timestamp` is set when the caption line first appeared, not when it was finalized.
 
+Each session also has a `rawEvents` log (same database, separate store) of the original pre-merge caption events, for debugging and potential future reprocessing — see "Intelligent caption merging" above.
+
 ## Storage and privacy
 
 - Transcript sessions and entries live in **IndexedDB** (`mtr_transcripts` database), scoped to this extension — nothing leaves your machine.
@@ -123,12 +159,20 @@ For a site not in the supported list, open the popup on that page and click **Se
 npm test
 ```
 
-This runs `node --test tests/`, covering the deduplication engine (growing captions, finalize-and-new on sentence/speaker change, concurrent-speaker isolation, duplicate suppression, stale-stream flushing), the speaker-parsing heuristics, and the TXT/JSON/SRT export builders. These are unit tests against pure logic — they do not and cannot substitute for testing against a real meeting's DOM.
+This runs `node --test tests/` (42 tests): the merging engine (all scenarios A-G above, duplicate mutations, corrections, missing-speaker conservatism, genuine repeats, sentence boundaries, long pauses, sliding-window overlap, empty captions, unicode/multilingual text, explicit stream lifecycle, timestamp preservation), the speaker-parsing heuristics, the TXT/JSON/SRT export builders, and IndexedDB persistence (schema upgrade safety, a full session lifecycle including a correction, deletion scoping, search) against a minimal in-memory IndexedDB (`tests/mocks/fake-indexeddb.js`, since Node has no native IndexedDB). These are unit tests against pure logic and a DB substitute — they do not and cannot substitute for testing against a real meeting's DOM.
+
+To interactively inspect the merging algorithm on any sequence of raw captions:
+
+```
+node tests/merge-preview.js                    # bundled representative scenarios, before/after
+node tests/merge-preview.js path/to/events.json  # your own sequence (see the file header for the format)
+```
 
 ## Known limitations
 
 - Teams/Zoom/Webex selectors are best-effort and unverified against a live call (see above) — expect to need to adjust `SELECTORS` in those three adapter files.
-- The Google Meet sentence-splitter treats any `.`/`!`/`?` as a sentence end, so abbreviations/decimals (e.g. "Dr. Smith", "v2.5") can occasionally split into an extra short entry. This only ever produces *more, smaller* entries — it cannot lose words — so it's a cosmetic issue, not a data-loss one.
+- The sentence splitter treats any `.`/`!`/`?` as a sentence end, so abbreviations/decimals (e.g. "Dr. Smith", "v2.5") can occasionally split into an extra short entry. This only ever produces *more, smaller* entries — it cannot lose words — so it's a cosmetic issue, not a data-loss one. It also doesn't recognize non-ASCII sentence punctuation (e.g. CJK `。！？`), so a caption using only those stays "open" until something else closes it (next unrelated fragment, stream end, or stop-capture) — again no data loss, just later finalization.
+- The correction heuristic (token-prefix-overlap + Jaccard similarity) can occasionally mistake a short, structurally-similar-but-actually-new sentence for a correction of the previous one, or miss a correction phrased very differently from the original. Given the explicit priority on not losing information, this only affects which existing entry a replacement lands on — it never deletes content outright.
 - The generic fallback assumes captions render as either per-line child elements or a single evolving text block; wildly different caption UIs (e.g., canvas-rendered captions, which cannot be read from the DOM by any extension) are out of scope by design.
 - Speaker identification quality depends entirely on what the platform exposes in the DOM; some platforms don't label every line.
 - SRT end-times are heuristic, as noted above.

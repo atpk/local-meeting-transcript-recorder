@@ -41,6 +41,9 @@ async function handleFromContentScript(message, sender) {
     case 'CAPTIONS_NOT_AVAILABLE':
       await sessionManager.handleCaptionsNotAvailable(sessionId);
       return { ok: true };
+    case 'RAW_CAPTION_EVENT':
+      await sessionManager.handleRawEvent(sessionId, message.event);
+      return { ok: true };
     case 'GENERIC_CAPTURE_STARTED':
       if (tabId != null && message.state && message.state.sessionId) {
         await tabManager.setTabSession(tabId, message.state.sessionId);

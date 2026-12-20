@@ -53,3 +53,8 @@ export async function handleStop(sessionId, endTime) {
 export async function handleCaptionsNotAvailable(sessionId) {
   broadcast({ type: 'CAPTIONS_NOT_AVAILABLE', sessionId });
 }
+
+/** Appends one raw, pre-merge caption event to the session's raw-event log. */
+export async function handleRawEvent(sessionId, event) {
+  return repo.addRawEvent({ ...event, meetingId: sessionId });
+}

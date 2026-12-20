@@ -5,9 +5,9 @@
 
   /**
    * Bridges a platform adapter's raw DOM events into clean transcript
-   * entries via the Deduplication engine, and runs the periodic stale-flush
-   * so captions whose DOM element disappears without an explicit "ended"
-   * signal are still persisted instead of lost.
+   * entries via the Deduplication/merging engine, and runs the periodic
+   * stale-flush so captions whose DOM element disappears without an
+   * explicit "ended" signal are still persisted instead of lost.
    */
   class CaptionObserver {
     constructor() {
@@ -28,43 +28,30 @@
       adapter.start((evt) => this._handleEvent(evt));
 
       this._flushTimer = setInterval(() => {
-        const finalized = this.dedup.flushStale();
+        const { finalized } = this.dedup.flushStale();
         finalized.forEach((entry) => this._callbacks.onFinalized(entry));
       }, FLUSH_INTERVAL_MS);
 
       Logger.info('caption-observer: started');
     }
 
+    _emit({ upserts, finalized }) {
+      upserts.forEach((entry) => this._callbacks.onUpsert(entry));
+      finalized.forEach((entry) => this._callbacks.onFinalized(entry));
+    }
+
     _handleEvent(evt) {
+      if (this._callbacks.onRawEvent) this._callbacks.onRawEvent(evt);
+
       if (evt.discard) {
         this.dedup.dropStream(evt.streamId);
         return;
       }
       if (evt.ended) {
-        const finalized = this.dedup.finalizeStream(evt.streamId);
-        if (finalized) this._callbacks.onFinalized(finalized);
+        this._emit(this.dedup.finalizeStream(evt.streamId));
         return;
       }
-
-      const result = this.dedup.processEvent(evt);
-      switch (result.action) {
-        case 'new':
-        case 'update':
-          this._callbacks.onUpsert(result.entry);
-          if (result.finalizedEntry) this._callbacks.onFinalized(result.finalizedEntry);
-          break;
-        case 'finalize-and-new':
-          this._callbacks.onFinalized(result.finalizedEntry);
-          this._callbacks.onUpsert(result.entry);
-          break;
-        case 'finalize-and-ignore':
-          this._callbacks.onFinalized(result.finalizedEntry);
-          break;
-        case 'duplicate-ignored':
-        case 'ignored':
-        default:
-          break;
-      }
+      this._emit(this.dedup.processEvent(evt));
     }
 
     stop() {
@@ -75,8 +62,7 @@
       if (this.adapter) {
         this.adapter.stop();
       }
-      const remaining = this.dedup.flushAll();
-      remaining.forEach((entry) => this._callbacks && this._callbacks.onFinalized(entry));
+      this._emit(this.dedup.flushAll());
       Logger.info('caption-observer: stopped');
     }
   }

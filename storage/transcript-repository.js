@@ -6,6 +6,7 @@
 import {
   SESSIONS_STORE,
   ENTRIES_STORE,
+  RAW_EVENTS_STORE,
   putRecord,
   getRecord,
   deleteRecord,
@@ -74,6 +75,22 @@ export async function getSessionEntries(meetingId) {
   return entries.sort((a, b) => a.relativeTimestamp - b.relativeTimestamp || a.timestamp.localeCompare(b.timestamp));
 }
 
+/**
+ * Append-only log of the original, pre-merge caption events as captured
+ * from the DOM, kept alongside (not instead of) the consolidated entries
+ * above. This is what lets the merging algorithm improve later without
+ * permanently losing what was actually observed — see README "Raw caption
+ * events" for the trade-offs of this minimal, additive design.
+ */
+export async function addRawEvent(event) {
+  return putRecord(RAW_EVENTS_STORE, event);
+}
+
+export async function getRawEvents(meetingId) {
+  const events = await getByIndex(RAW_EVENTS_STORE, 'meetingId', meetingId);
+  return events.sort((a, b) => a.timestamp - b.timestamp);
+}
+
 export async function getAllSessions() {
   const sessions = await getAllRecords(SESSIONS_STORE);
   return sessions.sort((a, b) => (b.startTime || 0) - (a.startTime || 0));
@@ -81,13 +98,18 @@ export async function getAllSessions() {
 
 export async function deleteSession(id) {
   const entries = await getByIndex(ENTRIES_STORE, 'meetingId', id);
-  await Promise.all(entries.map((e) => deleteRecord(ENTRIES_STORE, e.id)));
+  const rawEvents = await getByIndex(RAW_EVENTS_STORE, 'meetingId', id);
+  await Promise.all([
+    ...entries.map((e) => deleteRecord(ENTRIES_STORE, e.id)),
+    ...rawEvents.map((e) => deleteRecord(RAW_EVENTS_STORE, e.id))
+  ]);
   await deleteRecord(SESSIONS_STORE, id);
 }
 
 export async function deleteAllSessions() {
   await clearStore(SESSIONS_STORE);
   await clearStore(ENTRIES_STORE);
+  await clearStore(RAW_EVENTS_STORE);
 }
 
 /** Simple local full-text search across session titles and entry text. */

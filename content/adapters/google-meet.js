@@ -63,35 +63,11 @@
     return { speaker: null, text: BaseAdapter.cleanText(lineEl) };
   }
 
-  /**
-   * Meet keeps a rolling multi-sentence buffer in a single line element
-   * (confirmed live: one `.ygicle.VbkSUe` div contained six already-complete
-   * sentences at once) and can drop older sentences from the front once the
-   * window is full — an append-only "growing text" assumption would lose
-   * them. So instead of treating the whole line as one entry, we split out
-   * each punctuation-terminated sentence the moment it's seen and finalize
-   * it immediately (as its own one-shot stream id, never reused); only the
-   * trailing, not-yet-terminated fragment is tracked as a live/growing entry.
-   */
-  function splitComplete(text) {
-    const complete = [];
-    const re = /[^.!?]*[.!?]+/g;
-    let lastIndex = 0;
-    let m;
-    while ((m = re.exec(text))) {
-      const sentence = m[0].trim();
-      if (sentence) complete.push(sentence);
-      lastIndex = re.lastIndex;
-    }
-    return { complete, trailing: text.slice(lastIndex).trim() };
-  }
-
   class GoogleMeetAdapter extends BaseAdapter {
     constructor() {
       super();
       this.id = 'google-meet';
       this.label = 'Google Meet';
-      this._lineSentenceState = new WeakMap(); // lineEl -> Set of already-emitted sentences
     }
 
     isInMeeting() {
@@ -118,6 +94,14 @@
       return document.title.replace(/\s*-\s*Google Meet\s*$/i, '').trim() || 'Google Meet';
     }
 
+    // Meet keeps a rolling multi-sentence buffer in a single line element
+    // (confirmed live: one `.ygicle.VbkSUe` div held six already-complete
+    // sentences at once, and can drop old ones from the front once the
+    // window is full). Sentence-splitting, sliding-window reconstruction,
+    // and duplicate suppression are all handled generically by the merging
+    // engine (content/core/deduplication.js) now — this adapter just reports
+    // whatever the line currently shows on every scan, same as every other
+    // adapter.
     observeContainer(container, emit) {
       const seenLines = new Set();
 
@@ -132,40 +116,14 @@
         for (const lineEl of lineEls) {
           const { speaker, text } = extractSpeakerAndText(lineEl);
           if (!text) continue;
-          const baseStreamId = this.getStreamId(lineEl);
-          currentIds.add(baseStreamId);
-          seenLines.add(baseStreamId);
-
-          let state = this._lineSentenceState.get(lineEl);
-          if (!state) {
-            state = new Set();
-            this._lineSentenceState.set(lineEl, state);
-          }
-
-          const { complete, trailing } = splitComplete(text);
-          let newlyCompleted = false;
-          for (const sentence of complete) {
-            if (state.has(sentence)) continue;
-            state.add(sentence);
-            newlyCompleted = true;
-            // One-shot id: this sentence is already known-complete, so it
-            // never needs to be revisited/merged with anything else.
-            emit({ streamId: `${baseStreamId}#s${state.size}`, speaker, text: sentence, isFinalHint: true });
-          }
-          if (newlyCompleted) {
-            // Whatever partial fragment was pending under baseStreamId is now
-            // stale/superseded by the sentence(s) just emitted above — drop
-            // it rather than let it surface later as a duplicate/garbled entry.
-            emit({ streamId: baseStreamId, discard: true });
-          }
-          if (trailing) {
-            emit({ streamId: baseStreamId, speaker, text: trailing, isFinalHint: false });
-          }
+          const streamId = this.getStreamId(lineEl);
+          currentIds.add(streamId);
+          seenLines.add(streamId);
+          emit({ streamId, speaker, text, isFinalHint: false });
         }
 
-        // Lines that disappeared from the DOM are done; flush any trailing
-        // partial still pending for them (already-complete sentences were
-        // finalized as they were seen, so nothing more to do for those).
+        // Lines that disappeared from the DOM are done; tell the engine so
+        // any still-open fragment for them is finalized rather than lost.
         for (const streamId of Array.from(seenLines)) {
           if (!currentIds.has(streamId)) {
             emit({ streamId, ended: true });
@@ -201,9 +159,4 @@
 
   global.MTR = global.MTR || {};
   global.MTR.GoogleMeetAdapter = GoogleMeetAdapter;
-
-  // Exported for Node-based unit tests (see tests/).
-  if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { splitComplete };
-  }
 })(typeof window !== 'undefined' ? window : globalThis);

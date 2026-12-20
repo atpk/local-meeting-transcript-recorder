@@ -4,9 +4,14 @@
 // entries; chrome.storage.local is reserved for small settings only.
 
 export const DB_NAME = 'mtr_transcripts';
-export const DB_VERSION = 1;
+// v2 adds RAW_EVENTS_STORE only — existing sessions/entries stores and all
+// data in them are untouched by this upgrade (IndexedDB upgrades never drop
+// a store you don't explicitly delete), so prior meeting history keeps
+// working exactly as before after this change ships.
+export const DB_VERSION = 2;
 export const SESSIONS_STORE = 'sessions';
 export const ENTRIES_STORE = 'entries';
+export const RAW_EVENTS_STORE = 'rawEvents';
 
 let dbPromise = null;
 
@@ -25,6 +30,10 @@ export function openDB() {
       if (!db.objectStoreNames.contains(ENTRIES_STORE)) {
         const entries = db.createObjectStore(ENTRIES_STORE, { keyPath: 'id' });
         entries.createIndex('meetingId', 'meetingId');
+      }
+      if (!db.objectStoreNames.contains(RAW_EVENTS_STORE)) {
+        const rawEvents = db.createObjectStore(RAW_EVENTS_STORE, { keyPath: 'id', autoIncrement: true });
+        rawEvents.createIndex('meetingId', 'meetingId');
       }
     };
 
