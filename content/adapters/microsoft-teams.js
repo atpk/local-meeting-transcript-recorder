@@ -2,24 +2,46 @@
   const { BaseAdapter } = global.MTR;
   const Logger = global.MTR.Logger;
 
-  // EXPERIMENTAL: Teams Web ships frequent DOM/markup changes between
-  // releases. data-tid attributes are generally more stable than class
-  // names, so they're tried first, but this adapter has not been validated
-  // against a live Teams meeting in this environment — verify and adjust
-  // before relying on it (see README "Known limitations").
+  // Verified 2026-12-20 against a live Teams meeting (anonymous/guest join,
+  // "light meeting" experience at teams.microsoft.com/light-meetings/...).
+  // Each caption is a `span[data-tid="closed-caption-text"]` holding only the
+  // caption text (no name mixed in); the speaker name is a SIBLING block's
+  // `span[data-tid="author"]`, not a descendant of the text span, e.g.:
+  //
+  //   <div class="___18l92v8 ...">                      <- common ancestor
+  //     <div class="___1vxs6w3 ...">
+  //       <span class="fui-ChatMessageCompact__author ..."><span data-tid="author">Jane Doe</span></span>
+  //     </div>
+  //     <div class="fui-Flex ...">
+  //       <span data-tid="closed-caption-text">The caption text itself.</span>
+  //     </div>
+  //   </div>
+  //
+  // `captionsRegion` (the wrapper around all caption lines) was not captured
+  // live, so it's an unconfirmed fast path; the proven fallback (same
+  // approach verified working on Google Meet) is to watch the whole document
+  // once at least one caption-text element is found anywhere.
   const SELECTORS = {
-    captionsRegion: [
-      '[data-tid="closed-captions-renderer"]',
-      '[data-tid="closed-captions-container"]',
-      'div[aria-live="polite"][aria-atomic="false"]'
-    ],
-    captionLine: ['[data-tid="closed-caption-text"]', '.fui-ChatMessageCompact', '[data-tid="caption-line"]'],
-    speaker: ['[data-tid="author"]', '.fui-ChatMessageCompact__author']
+    captionsRegion: ['[data-tid="closed-captions-renderer"]', '[data-tid="closed-captions-container"]'],
+    captionLine: ['[data-tid="closed-caption-text"]'],
+    speaker: ['[data-tid="author"]']
   };
 
-  function findRegionHeuristically() {
-    const candidates = Array.from(document.querySelectorAll('[aria-live="polite"], [aria-live="assertive"]'));
-    return candidates.find((el) => el.getBoundingClientRect().width > 100) || null;
+  function findAnyCaptionLine() {
+    return BaseAdapter.queryFirst(SELECTORS.captionLine);
+  }
+
+  /** The author span is a sibling's descendant, not an ancestor of the
+   * caption text — walk up a few levels looking for it rather than assuming
+   * a fixed nesting depth. */
+  function findSpeakerNear(el, maxLevels = 5) {
+    let node = el;
+    for (let i = 0; i < maxLevels && node; i++) {
+      const found = node.querySelector ? node.querySelector(SELECTORS.speaker.join(',')) : null;
+      if (found) return found;
+      node = node.parentElement;
+    }
+    return null;
   }
 
   class MicrosoftTeamsAdapter extends BaseAdapter {
@@ -33,12 +55,18 @@
       const hasCallSurface = !!document.querySelector(
         '[data-tid="calling-join-screen"], [data-tid="call-roster"], [aria-label*="Leave" i][aria-label*="call" i]'
       );
-      const hasCaptionsRegion = !!this.findCaptionContainer();
-      return hasCallSurface || hasCaptionsRegion;
+      return hasCallSurface || !!this.findCaptionContainer();
     }
 
     findCaptionContainer() {
-      return BaseAdapter.queryFirst(SELECTORS.captionsRegion) || findRegionHeuristically();
+      const knownRegion = BaseAdapter.queryFirst(SELECTORS.captionsRegion);
+      if (knownRegion) return knownRegion;
+      // No confirmed wrapper class: if a caption line exists anywhere, watch
+      // the whole document rather than guess at a container (an aria-live
+      // heuristic was tried on Google Meet first and turned out to grab an
+      // unrelated element — same risk applies here, so it's not used).
+      if (findAnyCaptionLine()) return document.body;
+      return null;
     }
 
     getMeetingTitle() {
@@ -49,14 +77,7 @@
       const seenLines = new Set();
 
       const scan = () => {
-        let lineEls = [];
-        for (const sel of SELECTORS.captionLine) {
-          lineEls = Array.from(container.querySelectorAll(sel));
-          if (lineEls.length) break;
-        }
-        if (!lineEls.length) {
-          lineEls = Array.from(container.children).filter((c) => BaseAdapter.cleanText(c));
-        }
+        const lineEls = Array.from(container.querySelectorAll(SELECTORS.captionLine.join(',')));
 
         const currentIds = new Set();
         for (const lineEl of lineEls) {
@@ -66,11 +87,10 @@
           currentIds.add(streamId);
           seenLines.add(streamId);
 
-          const speakerEl = BaseAdapter.queryFirst(SELECTORS.speaker, lineEl.closest('[role="listitem"]') || lineEl.parentElement || lineEl);
+          const speakerEl = findSpeakerNear(lineEl);
           const speaker = speakerEl ? BaseAdapter.cleanText(speakerEl) : null;
-          const captionText = speaker && text.startsWith(speaker) ? text.slice(speaker.length).trim() : text;
 
-          emit({ streamId, speaker, text: captionText, isFinalHint: false });
+          emit({ streamId, speaker, text, isFinalHint: false });
         }
 
         for (const streamId of Array.from(seenLines)) {
@@ -82,10 +102,23 @@
       };
 
       scan();
-      const observer = new MutationObserver(() => scan());
+
+      let pending = null;
+      const scheduleScan = () => {
+        if (pending) return;
+        pending = setTimeout(() => {
+          pending = null;
+          scan();
+        }, 150);
+      };
+
+      const observer = new MutationObserver(scheduleScan);
       observer.observe(container, { childList: true, subtree: true, characterData: true });
-      Logger.info('microsoft-teams: observing caption container');
-      return () => observer.disconnect();
+      Logger.info('microsoft-teams: observing caption lines', container === document.body ? '(document-wide)' : container);
+      return () => {
+        observer.disconnect();
+        if (pending) clearTimeout(pending);
+      };
     }
   }
 

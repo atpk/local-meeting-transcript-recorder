@@ -39,9 +39,17 @@
       this.entryCount = 0;
       this.speakers = new Set();
       this._noCaptionsTimer = null;
+      // Set once this page's connection to the extension is permanently
+      // severed (happens whenever the extension is reloaded/updated while
+      // this tab's content script is still running — Chrome has no way to
+      // reconnect an already-injected script to the new extension instance).
+      // Reloading this page is the only recovery; until then, stop trying so
+      // we don't spam the same unrecoverable error on every caption event.
+      this._contextInvalidated = false;
     }
 
     _send(message) {
+      if (this._contextInvalidated) return;
       try {
         chrome.runtime.sendMessage({ ...message, sessionId: this.sessionId }, () => {
           if (chrome.runtime.lastError) {
@@ -49,8 +57,26 @@
           }
         });
       } catch (e) {
-        Logger.warn('sendMessage failed', e);
+        if (e && /Extension context invalidated/i.test(e.message || '')) {
+          this._handleContextInvalidated();
+        } else {
+          Logger.warn('sendMessage failed', e);
+        }
       }
+    }
+
+    _handleContextInvalidated() {
+      if (this._contextInvalidated) return;
+      this._contextInvalidated = true;
+      Logger.warn(
+        'Extension was reloaded/updated — this page can no longer save captions. Stopping capture; reload this page to resume.'
+      );
+      if (this.observer) {
+        this.observer.stop();
+        this.observer = null;
+      }
+      clearTimeout(this._noCaptionsTimer);
+      this.status = 'stopped';
     }
 
     getState() {
